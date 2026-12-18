@@ -77,7 +77,17 @@ func FetchCandleData(productID string, start, end time.Time, granularity int) ([
 		return nil, fmt.Errorf("failed to read response body: %w", err)
 	}
 
-	// Parse the JSON response - v3 API returns an object with a candles field
+	candles, err := parseCandleResponse(body, productID)
+	if err != nil {
+		return nil, err
+	}
+
+	log.Printf("Successfully fetched %d candle data points for %s", len(candles), productID)
+	return candles, nil
+}
+
+// parseCandleResponse parses the Coinbase v3 candles response object.
+func parseCandleResponse(body []byte, productID string) ([]CandleData, error) {
 	var response struct {
 		Candles [][]interface{} `json:"candles"`
 	}
@@ -85,64 +95,45 @@ func FetchCandleData(productID string, start, end time.Time, granularity int) ([
 		return nil, fmt.Errorf("failed to unmarshal candle data: %w", err)
 	}
 
-	// Convert to CandleData structs
-	var candles []CandleData
-	for _, candle := range response.Candles {
-		if len(candle) < 6 {
-			log.Printf("Invalid candle data format: %v", candle)
-			continue
-		}
-
-		// Parse each field - JSON numbers unmarshal as float64
-		timestamp, ok := candle[0].(float64)
+	candles := make([]CandleData, 0, len(response.Candles))
+	for _, raw := range response.Candles {
+		candle, ok := parseCandleArray(raw, productID)
 		if !ok {
-			log.Printf("Invalid timestamp format: %v", candle[0])
 			continue
 		}
+		candles = append(candles, candle)
+	}
+	return candles, nil
+}
 
-		low, ok := candle[1].(float64)
-		if !ok {
-			log.Printf("Invalid low format: %v", candle[1])
-			continue
-		}
-
-		high, ok := candle[2].(float64)
-		if !ok {
-			log.Printf("Invalid high format: %v", candle[2])
-			continue
-		}
-
-		open, ok := candle[3].(float64)
-		if !ok {
-			log.Printf("Invalid open format: %v", candle[3])
-			continue
-		}
-
-		closePrice, ok := candle[4].(float64)
-		if !ok {
-			log.Printf("Invalid close format: %v", candle[4])
-			continue
-		}
-
-		volume, ok := candle[5].(float64)
-		if !ok {
-			log.Printf("Invalid volume format: %v", candle[5])
-			continue
-		}
-
-		candles = append(candles, CandleData{
-			ProductID: productID,
-			Timestamp: int64(timestamp),
-			Low:       low,
-			High:      high,
-			Open:      open,
-			Close:     closePrice,
-			Volume:    volume,
-		})
+// parseCandleArray converts one [timestamp, low, high, open, close, volume]
+// array into CandleData. JSON numbers unmarshal as float64.
+func parseCandleArray(raw []interface{}, productID string) (CandleData, bool) {
+	if len(raw) < 6 {
+		log.Printf("Invalid candle data format: %v", raw)
+		return CandleData{}, false
 	}
 
-	log.Printf("Successfully fetched %d candle data points for %s", len(candles), productID)
-	return candles, nil
+	values := make([]float64, 6)
+	names := []string{"timestamp", "low", "high", "open", "close", "volume"}
+	for i := range values {
+		value, ok := raw[i].(float64)
+		if !ok {
+			log.Printf("Invalid %s format: %v", names[i], raw[i])
+			return CandleData{}, false
+		}
+		values[i] = value
+	}
+
+	return CandleData{
+		ProductID: productID,
+		Timestamp: int64(values[0]),
+		Low:       values[1],
+		High:      values[2],
+		Open:      values[3],
+		Close:     values[4],
+		Volume:    values[5],
+	}, true
 }
 
 // FetchAllHistoricalCandles fetches all available historical candle data for a product
@@ -279,30 +270,7 @@ func GetCandleData(productID string, startTime, endTime *time.Time, limit int) (
 	}
 	defer database.CloseConnection(db)
 
-	// Build query
-	query := "SELECT product_id, timestamp, low, high, open, close, volume FROM candle_data WHERE product_id = $1"
-	args := []interface{}{productID}
-	argIndex := 2
-
-	if startTime != nil {
-		query += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
-		args = append(args, startTime.Unix())
-		argIndex++
-	}
-
-	if endTime != nil {
-		query += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
-		args = append(args, endTime.Unix())
-		argIndex++
-	}
-
-	query += " ORDER BY timestamp ASC"
-
-	if limit > 0 {
-		query += fmt.Sprintf(" LIMIT $%d", argIndex)
-		args = append(args, limit)
-	}
-
+	query, args := buildCandleDataQuery(productID, startTime, endTime, limit)
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute query: %w", err)
@@ -333,6 +301,34 @@ func GetCandleData(productID string, startTime, endTime *time.Time, limit int) (
 
 	log.Printf("Retrieved %d candle data points for %s", len(candles), productID)
 	return candles, nil
+}
+
+// buildCandleDataQuery builds the filtered candle query and its arguments.
+func buildCandleDataQuery(productID string, startTime, endTime *time.Time, limit int) (string, []interface{}) {
+	query := "SELECT product_id, timestamp, low, high, open, close, volume FROM candle_data WHERE product_id = $1"
+	args := []interface{}{productID}
+	argIndex := 2
+
+	if startTime != nil {
+		query += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
+		args = append(args, startTime.Unix())
+		argIndex++
+	}
+
+	if endTime != nil {
+		query += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
+		args = append(args, endTime.Unix())
+		argIndex++
+	}
+
+	query += " ORDER BY timestamp ASC"
+
+	if limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, limit)
+	}
+
+	return query, args
 }
 
 // GetProductsInDatabase returns list of products that have candle data in the database

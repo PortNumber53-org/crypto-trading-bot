@@ -5,11 +5,50 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strings"
 
 	_ "github.com/lib/pq"
 )
+
+// isLocalHost reports whether the database host is on the local machine.
+// Only local connections may default to sslmode=disable; remote hosts keep
+// their configured TLS mode (or the driver default when none is set).
+func isLocalHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "", "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+// ensureSSLMode adds sslmode=disable only for local URLs that do not set it.
+func ensureSSLMode(dbURL string) string {
+	parsed, err := url.Parse(dbURL)
+	if err != nil || parsed.Scheme == "" {
+		return dbURL
+	}
+	if parsed.Query().Get("sslmode") != "" || !isLocalHost(parsed.Hostname()) {
+		return dbURL
+	}
+	q := parsed.Query()
+	q.Set("sslmode", "disable")
+	parsed.RawQuery = q.Encode()
+	return parsed.String()
+}
+
+// buildKeyValueConnStr builds a lib/pq key-value DSN. It only disables TLS
+// for local hosts.
+func buildKeyValueConnStr(host, port, user, password, dbname string) string {
+	connStr := fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s",
+		host, port, user, password, dbname)
+	if isLocalHost(host) {
+		connStr += " sslmode=disable"
+	}
+	return connStr
+}
 
 // OpenConnection opens a connection to the PostgreSQL database
 func OpenConnection() (*sql.DB, error) {
@@ -17,15 +56,7 @@ func OpenConnection() (*sql.DB, error) {
 
 	// Prefer DATABASE_URL if set
 	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
-		connStr = dbURL
-		// Ensure sslmode is set
-		if !strings.Contains(connStr, "sslmode") {
-			if strings.Contains(connStr, "?") {
-				connStr += "&sslmode=disable"
-			} else {
-				connStr += "?sslmode=disable"
-			}
-		}
+		connStr = ensureSSLMode(dbURL)
 	} else {
 		host := os.Getenv("DB_HOST")
 		port := os.Getenv("DB_PORT")
@@ -33,8 +64,7 @@ func OpenConnection() (*sql.DB, error) {
 		password := os.Getenv("DB_PASSWORD")
 		dbname := os.Getenv("DB_NAME")
 
-		connStr = fmt.Sprintf("host=%s port=%s user=%s password=%s dbname=%s sslmode=disable",
-			host, port, user, password, dbname)
+		connStr = buildKeyValueConnStr(host, port, user, password, dbname)
 	}
 
 	// Open a connection to the database

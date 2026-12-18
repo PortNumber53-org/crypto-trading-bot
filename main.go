@@ -511,16 +511,8 @@ func handleFetchProducts() {
 		return
 	}
 
-	// Debug: Show the DATABASE_URL (masked for security)
-	if len(dbURL) > 50 {
-		fmt.Printf("Debug: DATABASE_URL loaded (length: %d, starts with: %s...)\n", len(dbURL), dbURL[:20])
-	} else {
-		fmt.Printf("Debug: DATABASE_URL loaded: %s\n", dbURL)
-	}
-
 	// Run migrations to ensure products table exists
 	fmt.Println("Ensuring database schema is up to date...")
-	fmt.Printf("Using DATABASE_URL: %s\n", dbURL[:50]+"...")
 
 	if err := utility.DoMigrations(dbURL); err != nil {
 		fmt.Printf("Error running migrations: %v\n", err)
@@ -785,7 +777,8 @@ func main() {
 		// Fetch and store historical candle data
 		err := coinbase.FetchAndStoreHistoricalCandles(productID, granularity)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Error fetching historical candles: %v", err)})
+			log.Printf("Error fetching historical candles for %s: %v", productID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error fetching historical candles"})
 			return
 		}
 
@@ -837,7 +830,8 @@ func main() {
 		// Get paginated candle data
 		result, err := coinbase.GetCandleDataByDateRange(productID, startDate, endDate, page, perPage)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("Error fetching paginated candle data: %v", err)})
+			log.Printf("Error fetching paginated candle data for %s: %v", productID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Error fetching paginated candle data"})
 			return
 		}
 

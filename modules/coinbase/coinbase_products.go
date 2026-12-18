@@ -268,38 +268,7 @@ func GetProductsFromDatabase(baseCurrency, quoteCurrency, status string, limit i
 	}
 	defer database.CloseConnection(db)
 
-	query := `SELECT product_id, base_currency, quote_currency, price, price_percentage_change_24h,
-			volume_24h, volume_percentage_change_24h, base_increment, quote_increment,
-			min_market_size, max_market_size, status, display_name, created_at, updated_at
-			FROM products WHERE 1=1`
-	args := []interface{}{}
-	argIndex := 1
-
-	if baseCurrency != "" {
-		query += fmt.Sprintf(" AND base_currency = $%d", argIndex)
-		args = append(args, baseCurrency)
-		argIndex++
-	}
-
-	if quoteCurrency != "" {
-		query += fmt.Sprintf(" AND quote_currency = $%d", argIndex)
-		args = append(args, quoteCurrency)
-		argIndex++
-	}
-
-	if status != "" {
-		query += fmt.Sprintf(" AND status = $%d", argIndex)
-		args = append(args, status)
-		argIndex++
-	}
-
-	query += " ORDER BY product_id"
-
-	if limit > 0 {
-		query += fmt.Sprintf(" LIMIT $%d", argIndex)
-		args = append(args, limit)
-	}
-
+	query, args := buildProductsQuery(baseCurrency, quoteCurrency, status, limit)
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute query: %w", err)
@@ -338,6 +307,41 @@ func GetProductsFromDatabase(baseCurrency, quoteCurrency, status string, limit i
 
 	log.Printf("Retrieved %d products from database", len(products))
 	return products, nil
+}
+
+// buildProductsQuery builds the optional product filters and arguments.
+func buildProductsQuery(baseCurrency, quoteCurrency, status string, limit int) (string, []interface{}) {
+	query := `SELECT product_id, base_currency, quote_currency, price, price_percentage_change_24h,
+			volume_24h, volume_percentage_change_24h, base_increment, quote_increment,
+			min_market_size, max_market_size, status, display_name, created_at, updated_at
+			FROM products WHERE 1=1`
+	args := []interface{}{}
+	argIndex := 1
+
+	if baseCurrency != "" {
+		query += fmt.Sprintf(" AND base_currency = $%d", argIndex)
+		args = append(args, baseCurrency)
+		argIndex++
+	}
+	if quoteCurrency != "" {
+		query += fmt.Sprintf(" AND quote_currency = $%d", argIndex)
+		args = append(args, quoteCurrency)
+		argIndex++
+	}
+	if status != "" {
+		query += fmt.Sprintf(" AND status = $%d", argIndex)
+		args = append(args, status)
+		argIndex++
+	}
+
+	query += " ORDER BY product_id"
+
+	if limit > 0 {
+		query += fmt.Sprintf(" LIMIT $%d", argIndex)
+		args = append(args, limit)
+	}
+
+	return query, args
 }
 
 // GetProductByID retrieves a specific product by ID

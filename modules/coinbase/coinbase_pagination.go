@@ -54,22 +54,7 @@ func GetCandleDataPaginated(productID string, page, perPage int, startTime, endT
 	}
 	defer database.CloseConnection(db)
 
-	// First, get total count
-	countQuery := "SELECT COUNT(*) FROM candle_data WHERE product_id = $1"
-	countArgs := []interface{}{productID}
-	argIndex := 2
-
-	if startTime != nil {
-		countQuery += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
-		countArgs = append(countArgs, *startTime)
-		argIndex++
-	}
-
-	if endTime != nil {
-		countQuery += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
-		countArgs = append(countArgs, *endTime)
-		argIndex++
-	}
+	countQuery, countArgs, query, args, _ := buildPaginatedCandleQueries(productID, page, perPage, startTime, endTime)
 
 	var total int64
 	err = db.QueryRow(countQuery, countArgs...).Scan(&total)
@@ -77,29 +62,7 @@ func GetCandleDataPaginated(productID string, page, perPage int, startTime, endT
 		return nil, fmt.Errorf("failed to get total count: %w", err)
 	}
 
-	// Calculate pagination
-	offset := (page - 1) * perPage
 	totalPages := int((total + int64(perPage) - 1) / int64(perPage))
-
-	// Build main query
-	query := "SELECT product_id, timestamp, low, high, open, close, volume FROM candle_data WHERE product_id = $1"
-	args := []interface{}{productID}
-	argIndex = 2
-
-	if startTime != nil {
-		query += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
-		args = append(args, *startTime)
-		argIndex++
-	}
-
-	if endTime != nil {
-		query += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
-		args = append(args, *endTime)
-		argIndex++
-	}
-
-	query += " ORDER BY timestamp ASC LIMIT $%d OFFSET $%d"
-	args = append(args, perPage, offset)
 
 	rows, err := db.Query(query, args...)
 	if err != nil {
@@ -142,6 +105,45 @@ func GetCandleDataPaginated(productID string, page, perPage int, startTime, endT
 		len(candles), productID, page, totalPages, total)
 
 	return result, nil
+}
+
+// buildPaginatedCandleQueries builds the count and page queries with matching
+// filters and positional arguments.
+func buildPaginatedCandleQueries(productID string, page, perPage int, startTime, endTime *int64) (string, []interface{}, string, []interface{}, int) {
+	countQuery := "SELECT COUNT(*) FROM candle_data WHERE product_id = $1"
+	countArgs := []interface{}{productID}
+	argIndex := 2
+
+	if startTime != nil {
+		countQuery += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
+		countArgs = append(countArgs, *startTime)
+		argIndex++
+	}
+	if endTime != nil {
+		countQuery += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
+		countArgs = append(countArgs, *endTime)
+	}
+
+	offset := (page - 1) * perPage
+	query := "SELECT product_id, timestamp, low, high, open, close, volume FROM candle_data WHERE product_id = $1"
+	args := []interface{}{productID}
+	argIndex = 2
+
+	if startTime != nil {
+		query += fmt.Sprintf(" AND timestamp >= $%d", argIndex)
+		args = append(args, *startTime)
+		argIndex++
+	}
+	if endTime != nil {
+		query += fmt.Sprintf(" AND timestamp <= $%d", argIndex)
+		args = append(args, *endTime)
+		argIndex++
+	}
+
+	query += fmt.Sprintf(" ORDER BY timestamp ASC LIMIT $%d OFFSET $%d", argIndex, argIndex+1)
+	args = append(args, perPage, offset)
+
+	return countQuery, countArgs, query, args, offset
 }
 
 // GetCandleDataByDateRange retrieves candle data for a specific date range with pagination

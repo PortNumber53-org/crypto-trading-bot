@@ -14,21 +14,31 @@ import (
 
 var logger = log.New(os.Stdout, "[Utility] ", log.LstdFlags|log.Lshortfile)
 
-// ensureSSLMode ensures the database URL has an explicit sslmode parameter.
-// golang-migrate defaults to sslmode=prefer which causes EOF errors when
-// the server does not support SSL.
+// isLocalHost reports whether the database host is on the local machine.
+func isLocalHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "", "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
+// ensureSSLMode adds sslmode=disable only for local URLs that do not set it.
+// golang-migrate defaults to sslmode=prefer, which causes EOF errors against a
+// local server without TLS; remote databases keep their configured TLS mode.
 func ensureSSLMode(dbURL string) string {
 	parsed, err := url.Parse(dbURL)
-	if err != nil {
+	if err != nil || parsed.Scheme == "" {
 		return dbURL
 	}
 	q := parsed.Query()
-	if q.Get("sslmode") == "" {
-		q.Set("sslmode", "disable")
-		parsed.RawQuery = q.Encode()
-		return parsed.String()
+	if q.Get("sslmode") != "" || !isLocalHost(parsed.Hostname()) {
+		return dbURL
 	}
-	return dbURL
+	q.Set("sslmode", "disable")
+	parsed.RawQuery = q.Encode()
+	return parsed.String()
 }
 
 // normalizeDBURL ensures the URL uses the postgres:// scheme that
